@@ -37,7 +37,7 @@ dialog{margin:auto;max-width:min(440px,92vw);padding:24px;border-radius:28px;bac
 <label>ხასიათი<br><select id="role"><option value="მეგობრული ასისტენტი">ასისტენტი</option><option value="მხიარული საუკეთესო მეგობარი">მეგობარი</option><option value="მომთმენი მასწავლებელი">მასწავლებელი</option></select></label>
 <label>ხმა<br><select id="voice"><option>nova</option><option>alloy</option><option>onyx</option><option>shimmer</option></select></label>
 <label><input type="checkbox" id="auto"> პასუხების გახმოვანება</label>
-<button id="theme">Dark / Light</button><button id="inst">აპის გადმოწერა</button></aside>
+<button id="theme">Dark / Light</button><small style="margin-top:auto;opacity:.6;text-align:center">Alex Studio</small><button id="inst">აპის გადმოწერა</button></aside>
 <main><header class="glass"><button id="menu" aria-label="მენიუ">☰</button><b>Alex AI Chat Bot</b><button id="phone">📞 დარეკვა</button></header>
 <div id="log"></div>
 <footer class="glass"><button id="pick" aria-label="ფოტოს დამატება">🖼️</button><input type="file" id="file" accept="image/*" hidden><img id="prev" alt="" hidden><textarea id="text" rows="1" placeholder="მისწერე Alex-ს…"></textarea><button id="send" aria-label="გაგზავნა">➤</button></footer></main>
@@ -49,26 +49,49 @@ const store=(k,v)=>{try{return v===undefined?localStorage.getItem(k):localStorag
 if(store('theme')==='light')document.body.classList.remove('dark');
 function hello(){log.innerHTML='<div id="hi"><div class="orb"></div><h1>გამარჯობა, მე Alex ვარ</h1><p>მომწერე, გამომიგზავნე ფოტო ან დამირეკე.</p></div>'}hello();
 function add(t,me,pic){$('hi')?.remove();const d=document.createElement('div');d.className='m glass'+(me?' me':'');d.textContent=t;if(pic){const i=new Image();i.src=pic;d.prepend(i)}log.append(d);log.scrollTop=log.scrollHeight;return d}
+const CREATOR='მე შექმნილი ვარ Alex Studio-ს მიერ!';
+const askCreator=/შეგქმნ|შემქმნელ|გაგაკეთ|გაგიკეთ|გაგწერ|გამოგიგონ|შემოგქმნ|ავტორი|ვინ გააკეთა|who\s+(made|created|built|developed|programmed)\s+you|your\s+(creator|developer|maker|author)|created\s+you/i;
+const T=(p,ms=25000)=>{const c=new AbortController();setTimeout(()=>c.abort(),ms);return Object.assign(p,{signal:c.signal})};
+async function ovh(msgs,model){
+ const r=await fetch('https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions',T({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model,messages:msgs,max_tokens:900,temperature:.7})}));
+ if(!r.ok)throw new Error('HTTP '+r.status);const t=(await r.json()).choices?.[0]?.message?.content;if(!t)throw new Error('ცარიელი');return t}
+async function poll(msgs){
+ const txt=m=>typeof m.content==='string'?m.content:m.content.map(x=>x.text||'').join('');
+ const sys=txt(msgs[0]).slice(0,350),q=msgs.slice(1).slice(-4).map(m=>(m.role==='user'?'მომხმარებელი: ':'Alex: ')+txt(m)).join('\n').slice(-500);
+ const r=await fetch('https://text.pollinations.ai/'+encodeURIComponent(q)+'?model=openai&system='+encodeURIComponent(sys),T({}));
+ if(!r.ok)throw new Error('HTTP '+r.status);const t=(await r.text()).trim();if(!t)throw new Error('ცარიელი');return t}
+async function ai(msgs,vision){
+ const tries=[()=>ovh(msgs,'mistral@latest'),()=>ovh(msgs,'meta-llama@latest')];
+ if(!vision)tries.push(()=>poll(msgs));
+ tries.push(async()=>{if(typeof puter==='undefined')throw new Error('Puter მიუწვდომელია');const r=await puter.ai.chat(msgs);let c=r.message.content;return Array.isArray(c)?c.map(x=>x.text||'').join(''):c});
+ const errs=[];for(const f of tries){try{return await f()}catch(e){errs.push(why(e))}}
+ throw new Error(errs.join(' | '))}
 async function ask(t,pic){
- history.push({role:'user',content:pic?[{type:'text',text:t},{type:'image_url',image_url:{url:pic}}]:t});
- const sys={role:'system',content:'შენ ხარ Alex, '+$('role').value+'. ყოველთვის უპასუხე გამართული ქართულით, თუ სხვა ენაზე არ გთხოვენ.'+(calling?' ეს სატელეფონო ზარია: უპასუხე მოკლედ.':'')};
- try{const r=await puter.ai.chat([sys,...history.slice(-20)]);let c=r.message.content;if(Array.isArray(c))c=c.map(x=>x.text||'').join('');history.push({role:'assistant',content:c});return c}
- catch(e){history.pop();throw e}}
+ if(askCreator.test(t)){history.push({role:'user',content:t},{role:'assistant',content:CREATOR});return CREATOR}
+ const sys={role:'system',content:'შენ ხარ Alex, '+$('role').value+'. შენი შემქმნელია Alex Studio; თუ გკითხავენ ვინ შეგქმნა, უპასუხე: "'+CREATOR+'". ყოველთვის უპასუხე გამართული ქართულით, თუ სხვა ენაზე არ გთხოვენ.'+(calling?' ეს სატელეფონო ზარია: უპასუხე მოკლედ.':'')};
+ const cur={role:'user',content:pic?[{type:'text',text:t},{type:'image_url',image_url:{url:pic}}]:t};
+ const c=await ai([sys,...history.slice(-12),cur],!!pic);
+ history.push({role:'user',content:pic?t+' [ფოტო]':t},{role:'assistant',content:c});return c}
+function play(src){return new Promise((ok,no)=>{player.pause();player.src=src;player.onended=player.onpause=ok;player.onerror=no;player.play().catch(no)})}
 async function speak(t){
- try{player.pause();const a=await puter.ai.txt2speech(t.slice(0,2900),{provider:'openai',model:'gpt-4o-mini-tts',voice:$('voice').value,instructions:'Speak natural Georgian when the text is Georgian.'});
- player.src=a.src;await new Promise((ok,no)=>{player.onended=player.onpause=ok;player.onerror=no;player.play().catch(no)})}
- catch(e){$('state').textContent='ხმა ვერ ჩაირთო';add('ხმა ვერ ჩაირთო. სცადე თავიდან.')}}
+ t=t.slice(0,600);
+ try{const r=await fetch('https://text.pollinations.ai/'+encodeURIComponent(t)+'?model=openai-audio&voice='+$('voice').value);
+  if(!r.ok||!(r.headers.get('content-type')||'').includes('audio'))throw 0;return await play(URL.createObjectURL(await r.blob()))}catch(e){}
+ try{const v=speechSynthesis.getVoices().find(v=>v.lang.toLowerCase().startsWith('ka'));
+  if(v)return await new Promise(ok=>{const u=new SpeechSynthesisUtterance(t);u.voice=v;u.lang='ka-GE';u.onend=u.onerror=ok;speechSynthesis.speak(u)})}catch(e){}
+ try{if(typeof puter==='undefined')throw 0;const a=await puter.ai.txt2speech(t,{provider:'openai',model:'gpt-4o-mini-tts',voice:$('voice').value});return await play(a.src)}
+ catch(e){$('state').textContent='ხმა ვერ ჩაირთო, ტექსტი ეკრანზეა'}}
 async function send(){
  const t=$('text').value.trim(),pic=img;if(busy||(!t&&!pic))return;busy=true;
  add(t,true,pic);$('text').value='';img=null;$('prev').hidden=true;const d=add('…');
  try{const a=await ask(t||'აღწერე ეს ფოტო',pic);d.textContent=a;if($('auto').checked)speak(a)}
- catch(e){d.textContent='პასუხი ვერ მივიღე. შეამოწმე ინტერნეტი და Puter-ში შესვლა.'}
+ catch(e){d.textContent='პასუხი ვერ მივიღე ('+why(e)+')'}
  busy=false;log.scrollTop=log.scrollHeight}
 $('send').onclick=send;$('text').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}};
 $('pick').onclick=()=>$('file').click();
 $('file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{const b=await createImageBitmap(f),s=Math.min(1,1200/Math.max(b.width,b.height)),c=document.createElement('canvas');c.width=b.width*s;c.height=b.height*s;c.getContext('2d').drawImage(b,0,0,c.width,c.height);img=$('prev').src=c.toDataURL('image/jpeg',.85);$('prev').hidden=false}catch(x){add('ეს ფოტო ვერ გაიხსნა. სცადე JPG ან PNG.')}};
 let noSR=false,sr=null;
-const why=e=>String(e?.error?.message||e?.message||e?.code||JSON.stringify(e)).slice(0,140);
+function why(e){return String(e?.error?.message||e?.message||e?.code||e).slice(0,160)}const _w=e=>String(e?.error?.message||e?.message||e?.code||JSON.stringify(e)).slice(0,140);
 async function answer(t){
  $('done').hidden=true;add(t,true);$('state').textContent='შენ თქვი: '+t+' · ვფიქრობ…';
  try{const a=await ask(t);if(!calling)return;add(a);$('state').textContent=a;await speak(a)}
@@ -84,7 +107,7 @@ function listen(){
  $('done').onclick=()=>r.stop();
  try{r.start()}catch(e){noSR=true;record()}}
 async function transcribe(file){
- let last;for(const o of [{model:'gpt-4o-transcribe',language:'ka'},{model:'gpt-4o-transcribe',prompt:'ეს არის ქართული საუბარი.'},{provider:'gemini',language:'ka'}]){
+ if(typeof puter==='undefined')throw new Error('ამ ბრაუზერში ქართული ამოცნობა მიუწვდომელია, გამოიყენე Chrome');let last;for(const o of [{model:'gpt-4o-transcribe',language:'ka'},{model:'gpt-4o-transcribe',prompt:'ეს არის ქართული საუბარი.'},{provider:'gemini',language:'ka'}]){
   try{const x=await puter.ai.speech2txt({file,...o});const t=(typeof x==='string'?x:x.text||'').trim();if(t)return t}catch(e){last=e}}
  if(last)throw last;return ''}
 async function record(){
@@ -103,7 +126,7 @@ async function record(){
  r.start()}
 $('phone').onclick=async()=>{if(calling)return;
  player.src='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';player.play().catch(()=>{});
- try{if(!puter.auth.isSignedIn())await puter.auth.signIn();stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){return add('ზარისთვის საჭიროა Puter-ში შესვლა და მიკროფონის ნებართვა.')}
+ try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){return add('ზარისთვის საჭიროა მიკროფონის ნებართვა.')}
  ctx=new AudioContext();calling=true;$('call').hidden=false;listen()};
 $('end').onclick=()=>{calling=false;sr?.abort();if(rec&&rec.state!=='inactive')rec.stop();player.pause();stream.getTracks().forEach(t=>t.stop());ctx.close();$('call').hidden=true};
 $('new').onclick=()=>{history=[];hello();$('side').classList.remove('open')};
